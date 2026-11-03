@@ -60,6 +60,9 @@
   /* ---------- Tienda online / Pedidos web ---------- */
   .nav-btn[data-view="pedidosweb"]{--tile-bg:#FCE7F1;--tile-fg:#C2377E;}
   .nav-btn[data-view="tienda"]{--tile-bg:#DDF3F1;--tile-fg:#14808A;}
+  /* La tienda web ahora es un proyecto aparte: el sistema ya no maneja fotos, pedidos web ni publicación */
+  .nav-btn[data-view="pedidosweb"], .nav-btn[data-view="tienda"]{display:none !important;}
+  .field:has(#var-fotos), .field:has(#art-imagen-input), label.chk:has(#var-pub), #modal-variante .desc-box{display:none !important;}
   .nav-count{margin-left:auto;background:linear-gradient(135deg,var(--gold),var(--accent-2));color:#fff;font-size:11px;font-weight:700;min-width:20px;height:20px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px;}
   .aviso-pw{background:var(--gold-soft);color:var(--amber-ink);border-radius:10px;padding:10px 14px;font-size:13px;margin-bottom:14px;}
   .aviso-pw a{color:inherit;font-weight:600;}
@@ -2442,7 +2445,7 @@ document.addEventListener('DOMContentLoaded', ()=>{ if(!tabActiva) pantallaOtraT
 if(!tabActiva && document.body) setTimeout(pantallaOtraTab, 0);
 
 let DB = cargarDB();
-const APP_VERSION='2026-10-31.1';
+const APP_VERSION='2026-11-03.1';
 document.addEventListener('DOMContentLoaded',()=>{ const el=document.getElementById('foot-version'); if(el) el.textContent='Versión '+APP_VERSION; });
 let firebaseApp=null, firestoreRef=null, syncStoreCode=null, syncActivo=false, aplicandoSnapshotRemoto=false;
 
@@ -2523,7 +2526,7 @@ function migrarDB(db){
   try{ repararConsecutivos(db); }catch(e){ console.error(e); }
   (db.articulos||[]).forEach(a=>{ if(a.stock!=null && (!Number.isFinite(Number(a.stock)) || Math.abs(Number(a.stock))>100000)){ a.stock=0; a.revisarStock=true; } });
   if(db.conteoActual===undefined) db.conteoActual=null;
-  try{ deduplicarImagenes(db); }catch(e){}
+  (db.articulos||[]).forEach(a=>{ if('imagen' in a) delete a.imagen; });
   return db;
 }
 /* ---------- Guardado local a prueba de "almacenamiento lleno" ----------
@@ -2563,6 +2566,7 @@ async function cargarDBLocalMasReciente(){
 function guardarDB(){
   if(!tabActiva){ pantallaOtraTab(); return; }
   DB._updatedAtMs=Date.now();
+  (DB.articulos||[]).forEach(a=>{ if('imagen' in a) delete a.imagen; });
   persistirLocal(true);
   if(typeof programarPublicacion==='function') programarPublicacion();
   if(syncActivo && firestoreRef && !aplicandoSnapshotRemoto) programarSync();
@@ -2769,6 +2773,7 @@ function aplicarPermisos(){
 
 /* ---------------- Navegación ---------------- */
 function goTo(view){
+  if(view==='tienda' || view==='pedidosweb') view=(currentRole==='gerencia'?'dashboard':'facturar');
   if(currentRole && !(PERMISOS[currentRole]||[]).includes(view)) return;
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
@@ -8217,8 +8222,9 @@ function importarBackup(){
     try{
       const nuevo=JSON.parse(e.target.result);
       if(!nuevo.config || !nuevo.articulos){ toast('El archivo no parece ser una copia de seguridad válida'); return; }
-      localStorage.setItem(DB_KEY, JSON.stringify(nuevo));
-      DB=cargarDB();
+      // la copia puede pesar más que el límite de localStorage (fotos): se carga en memoria y se guarda con persistirLocal
+      const m=migrarDB(nuevo);
+      Object.keys(DB).forEach(k=>delete DB[k]); Object.assign(DB, m);
       DB._updatedAtMs=Date.now();
       persistirLocal(true);
       if(syncActivo && firestoreRef){
@@ -8660,7 +8666,7 @@ function limpiarTexto(s, max){
 }
 // Regia publica en tiendas/{código}; Fraganza en tiendas/{código}-fraganza. Las fotos de las dos quedan en la base de Regia.
 function codigoNubeTienda(t){ return t==='fraganza'? syncStoreCode+'-fraganza' : syncStoreCode; }
-function tiendaRef(t){ return syncActivo && syncStoreCode ? firebase.firestore().collection('tiendas').doc(codigoNubeTienda(t)) : null; }
+function tiendaRef(t){ return null; } // la tienda web es un proyecto aparte
 function tiendaDeGrupo(gid){ const arts=tiendaGrupos().get(gid)||[]; return tiendaDeArticulo(arts[0]); }
 function tiendaConfig(){ return DB.tienda; }
 function tiendaGrupos(){
@@ -8792,6 +8798,7 @@ function tiendaActiva(){
   const T=DB.tienda; return !!(T.activada || Object.values(T.grupos).some(g=>g.publicado));
 }
 function programarPublicacion(){
+  return; // la tienda web se administra en su propio panel
   if(!syncActivo || !tiendaActiva()) return;
   clearTimeout(pubTimer);
   pubTimer=setTimeout(()=>publicarTienda(false), 1500);
@@ -8870,6 +8877,7 @@ async function repararCatalogoNube(){
 
 /* ---------- Pedidos web: escucha en tiempo real ---------- */
 function escucharPedidosWeb(){
+  return; // los pedidos web llegan solo por WhatsApp
   if(pedidosUnsub){ pedidosUnsub(); pedidosUnsub=null; }
   if(!tiendaRef('regia')) return;
   const porTienda={}, unsubs=[];
