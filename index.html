@@ -2445,7 +2445,7 @@ document.addEventListener('DOMContentLoaded', ()=>{ if(!tabActiva) pantallaOtraT
 if(!tabActiva && document.body) setTimeout(pantallaOtraTab, 0);
 
 let DB = cargarDB();
-const APP_VERSION='2026-11-03.1';
+const APP_VERSION='2026-11-10.1';
 document.addEventListener('DOMContentLoaded',()=>{ const el=document.getElementById('foot-version'); if(el) el.textContent='Versión '+APP_VERSION; });
 let firebaseApp=null, firestoreRef=null, syncStoreCode=null, syncActivo=false, aplicandoSnapshotRemoto=false;
 
@@ -8319,25 +8319,7 @@ async function conectarSincronizacion(firebaseConfigObj, storeCode, esConexionMa
     } else {
       marcarPendiente(true);
     }
-    if(syncUnsub){ try{ syncUnsub(); }catch(e){} }
-    syncUnsub=refPrincipal().onSnapshot(async doc=>{
-      if(!tabActiva || !doc.exists || aplicandoSnapshotRemoto) return;
-      if(doc.metadata && doc.metadata.hasPendingWrites) return; // es el eco de lo que este equipo acaba de guardar
-      if(syncEnCurso){ syncOtraVez=true; return; } // se está subiendo: al terminar se vuelve a unir con lo último de la nube (evita contar dos veces)
-      const principal=doc.data();
-      const base=leerBase();
-      if(base && (principal._updatedAtMs||0)===(base._updatedAtMs||0)) return; // ya lo teníamos
-      let remoto;
-      try{ remoto=await armarNube(principal, null); }catch(e){ console.error('Leyendo partes de la nube', e); syncOtraVez=true; programarSync(2000); return; }
-      if(syncEnCurso){ syncOtraVez=true; return; }
-      const baseAhora=leerBase();
-      if(baseAhora && (principal._updatedAtMs||0)<=(baseAhora._updatedAtMs||0)) return; // mientras se leía ya se unió esto o algo más nuevo
-      const unido=fusionar(baseAhora, DB, remoto, '', 'local');
-      guardarBase(remoto);
-      const cambio=!igualSinMs(unido, DB);
-      if(cambio){ aplicarDatosUnidos(unido, true); toast('🔄 Datos actualizados desde otro dispositivo'); }
-      if(!igualSinMs(unido, remoto)) programarSync(); // este equipo tenía cambios sin subir: se suben unidos
-    }, err=>{ console.error('Escucha de la nube', err); mostrarAvisoSync('⚠ Se perdió la conexión con la nube. Lo que registres se guarda en este equipo y se sube al reconectar.'); });
+    escucharNube();
     syncActivo=true;
     if(pendienteSync()) programarSync(200);
     try{
@@ -8367,6 +8349,69 @@ async function conectarSincronizacion(firebaseConfigObj, storeCode, esConexionMa
     toast('⚠ No se pudo conectar — revisa el mensaje que apareció');
   }
 }
+/* ---------- Recibir lo que guardan los otros equipos ----------
+   1) Escucha en tiempo real; si la escucha se cae (sesión vencida, internet inestable), se vuelve a abrir sola.
+   2) Respaldo: cada 45 s y al volver a la pantalla se pregunta a la nube si hay algo nuevo. */
+let ULT_SUBIDA=0, ULT_BAJADA=0, ULT_REVISION=0, escuchaFallos=0, escuchaTimer=null, repintarPend=false;
+async function aplicarPrincipalRemoto(principal){
+  if(!tabActiva || !principal || aplicandoSnapshotRemoto) return;
+  ULT_REVISION=Date.now();
+  if(syncEnCurso){ syncOtraVez=true; return; } // se está subiendo: al terminar se vuelve a unir con lo último de la nube (evita contar dos veces)
+  const base=leerBase();
+  if(base && (principal._updatedAtMs||0)===(base._updatedAtMs||0)){ actualizarEstadoSync(); return; } // ya lo teníamos
+  let remoto;
+  try{ remoto=await armarNube(principal, null); }catch(e){ console.error('Leyendo partes de la nube', e); syncOtraVez=true; programarSync(2000); return; }
+  if(syncEnCurso){ syncOtraVez=true; return; }
+  const baseAhora=leerBase();
+  if(baseAhora && (principal._updatedAtMs||0)<=(baseAhora._updatedAtMs||0)) return; // mientras se leía ya se unió esto o algo más nuevo
+  const unido=fusionar(baseAhora, DB, remoto, '', 'local');
+  guardarBase(remoto);
+  ULT_BAJADA=Date.now();
+  const cambio=!igualSinMs(unido, DB);
+  if(cambio){ aplicarDatosUnidos(unido, true); toast('🔄 Datos actualizados desde otro dispositivo'); }
+  if(!igualSinMs(unido, remoto)) programarSync(); // este equipo tenía cambios sin subir: se suben unidos
+  actualizarEstadoSync();
+}
+function escucharNube(){
+  clearTimeout(escuchaTimer);
+  if(syncUnsub){ try{ syncUnsub(); }catch(e){} syncUnsub=null; }
+  if(!tabActiva || !syncStoreCode) return;
+  syncUnsub=refPrincipal().onSnapshot(doc=>{
+    escuchaFallos=0;
+    if(!doc.exists) return;
+    if(doc.metadata && doc.metadata.hasPendingWrites) return; // es el eco de lo que este equipo acaba de guardar
+    aplicarPrincipalRemoto(doc.data());
+  }, err=>{
+    console.error('Escucha de la nube', err); syncUnsub=null; escuchaFallos++;
+    mostrarAvisoSync(err && err.code==='permission-denied'
+      ? '⚠ Este equipo dejó de recibir los cambios de la nube (sesión vencida). Ve a Configuración → Sincronización y entra de nuevo con tu correo y contraseña.'
+      : '⚠ Se perdió la conexión con la nube. Lo que registres se guarda en este equipo y se sube al reconectar.');
+    escuchaTimer=setTimeout(()=>{ if(syncActivo) escucharNube(); }, Math.min(60000, 3000*Math.pow(2, Math.min(escuchaFallos,4))));
+  });
+}
+async function revisarNube(){
+  if(!tabActiva || !syncActivo || !syncStoreCode || syncEnCurso) return;
+  try{
+    const sn=await refPrincipal().get({source:'server'});
+    if(sn.exists) await aplicarPrincipalRemoto(sn.data());
+    if(!syncUnsub) escucharNube();
+    if(!pendienteSync()) ocultarAvisoSync();
+  }catch(e){ console.warn('Revisando la nube', e); if(e && e.code==='permission-denied') mostrarAvisoSync('⚠ Este equipo dejó de recibir los cambios de la nube (sesión vencida). Ve a Configuración → Sincronización y entra de nuevo con tu correo y contraseña.'); }
+}
+setInterval(revisarNube, 45000);
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible'){ revisarNube(); } });
+window.addEventListener('focus', ()=>{ if(Date.now()-ULT_REVISION>10000) revisarNube(); });
+window.addEventListener('online', ()=>{ setTimeout(revisarNube, 1500); });
+// Si llegaron datos nuevos mientras escribías o tenías una ventana abierta, la pantalla se refresca al terminar
+function repintarSiPendiente(){
+  if(!repintarPend) return;
+  if(document.querySelector('.modal-bg.active')) return;
+  const a=document.activeElement; if(a && ['INPUT','TEXTAREA','SELECT'].includes(a.tagName)) return;
+  repintarPend=false; const v=document.querySelector('.nav-btn.active')?.dataset.view; if(v) goTo(v);
+}
+document.addEventListener('focusout', ()=>setTimeout(repintarSiPendiente, 300));
+document.addEventListener('click', ()=>setTimeout(repintarSiPendiente, 400));
+setInterval(repintarSiPendiente, 5000);
 /* ---------- Motor de sincronización: une cambios en vez de reemplazar ----------
    Cada equipo guarda la "base" (la última versión de la nube que ya conoce). Al sincronizar se compara
    base / este equipo / nube: lo que se agregó, editó o borró en cualquiera de los dos lados se conserva.
@@ -8522,7 +8567,8 @@ function aplicarDatosUnidos(nuevo, repintar){
     if(repintar){
       const hayModalAbierto=document.querySelector('.modal-bg.active');
       const enfocadoEnCampo=document.activeElement && ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName);
-      if(!hayModalAbierto && !enfocadoEnCampo){ const vistaActiva=document.querySelector('.nav-btn.active')?.dataset.view; if(vistaActiva) goTo(vistaActiva); }
+      if(!hayModalAbierto && !enfocadoEnCampo){ repintarPend=false; const vistaActiva=document.querySelector('.nav-btn.active')?.dataset.view; if(vistaActiva) goTo(vistaActiva); }
+      else repintarPend=true;
     }
   } finally { aplicandoSnapshotRemoto=false; }
 }
@@ -8568,7 +8614,7 @@ async function sincronizarAhora(){
     if(!igualSinMs(final, DB)) aplicarDatosUnidos(final, true);
     else { DB._updatedAtMs=resultado._updatedAtMs; persistirLocal(false); }
     if(igualSinMs(final, resultado)) marcarPendiente(false); else syncOtraVez=true;
-    syncFallos=0; ocultarAvisoSync();
+    syncFallos=0; ULT_SUBIDA=Date.now(); ocultarAvisoSync(); actualizarEstadoSync();
   }catch(e){
     console.error('Error sincronizando', e);
     syncFallos++;
@@ -8617,6 +8663,7 @@ document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState=
 function desconectarSincronizacion(){
   syncActivo=false;
   firestoreRef=null;
+  clearTimeout(escuchaTimer);
   if(syncUnsub){ try{ syncUnsub(); }catch(e){} syncUnsub=null; }
   if(pedidosUnsub){ pedidosUnsub(); pedidosUnsub=null; }
   TIENDA_PEDIDOS=[]; actualizarBadgePedidos();
@@ -8643,7 +8690,10 @@ function actualizarEstadoSync(){
     : 'No conectado. Los datos solo se guardan en este dispositivo.';
   el.style.color = syncActivo ? 'var(--success)' : 'var(--ink-soft)';
   const badge=document.getElementById('sidebar-sync-badge');
-  if(badge) badge.innerHTML = syncActivo ? (pend? '<span class="dot"></span>Subiendo cambios…' : '<span class="dot on"></span>Sincronizado en la nube') : '<span class="dot"></span>Solo este dispositivo';
+  const hora=ms=>ms? new Date(ms).toLocaleTimeString('es-CO',{hour:'numeric',minute:'2-digit'}) : '';
+  const ult=Math.max(ULT_SUBIDA, ULT_BAJADA, ULT_REVISION);
+  if(badge){ badge.innerHTML = syncActivo ? (pend? '<span class="dot"></span>Subiendo cambios…' : '<span class="dot on"></span>Sincronizado'+(ult?' · '+hora(ult):' en la nube')) : '<span class="dot"></span>Solo este dispositivo';
+    badge.title= syncActivo? ('Versión '+APP_VERSION+(ULT_SUBIDA?' · Subió: '+hora(ULT_SUBIDA):'')+(ULT_BAJADA?' · Recibió de otro equipo: '+hora(ULT_BAJADA):'')) : ''; }
 }
 
 /* ================= TIENDA ONLINE (catálogo público + pedidos web) ================= */
