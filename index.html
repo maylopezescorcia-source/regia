@@ -331,6 +331,12 @@
   .carr-row .nm{flex:1;font-size:13px;}
   .carr-row input[type=number]{width:58px;padding:6px;text-align:center;}
   .tot-line{display:flex;justify-content:space-between;padding:5px 0;font-size:13.5px;}
+  .desc-box{border:1px dashed var(--border);border-radius:10px;padding:10px 12px;margin:10px 0 4px;}
+  .desc-box h4{margin:0 0 8px;font-size:13px;font-weight:600;letter-spacing:.02em;}
+  .desc-box .row{gap:8px;}
+  .desc-box .field{margin-bottom:6px;}
+  .desc-rapidos{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;}
+  .desc-linea{color:var(--success);}
   .tot-line.big{font-family:'Jost','Inter',sans-serif;font-size:21px;font-weight:500;border-top:1px solid var(--border);margin-top:10px;padding-top:12px;}
 
   /* ---------- Ventanas y avisos ---------- */
@@ -839,6 +845,23 @@
         </div>
         <div id="apt-cliente-estado" style="margin-bottom:10px;"></div>
         <div id="apt-carrito-items"><div class="empty">Aún no has agregado artículos.</div></div>
+        <div class="desc-box">
+          <h4>🏷️ Descuento</h4>
+          <div class="tot-line"><span>Subtotal</span><span class="num" id="apt-subtotal">$0</span></div>
+          <div class="row">
+            <div class="field"><label>Tipo</label><select id="apt-desc-tipo" onchange="renderTotalesApartado()"><option value="pct">Porcentaje (%)</option><option value="valor">Valor fijo ($)</option></select></div>
+            <div class="field"><label>Descuento</label><input type="number" id="apt-desc-valor" min="0" value="0" oninput="renderTotalesApartado()"></div>
+          </div>
+          <div class="desc-rapidos">
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('apt',0)">Sin descuento</button>
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('apt',5)">5%</button>
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('apt',10)">10%</button>
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('apt',15)">15%</button>
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('apt',20)">20%</button>
+          </div>
+          <div class="field"><input type="text" id="apt-desc-motivo" placeholder="Motivo (opcional): cliente frecuente, promoción, prenda con detalle…"></div>
+          <div class="tot-line desc-linea"><span>Descuento aplicado</span><span class="num" id="apt-desc-mostrar">$0</span></div>
+        </div>
         <div class="tot-line big"><span>Valor total</span><span class="num" id="apt-total">$0</span></div>
         <div class="row">
           <div class="field"><label>Abono inicial</label><input type="number" id="apt-abono-inicial" min="0" value="0" oninput="renderTotalesApartado()"></div>
@@ -2262,6 +2285,7 @@
     <h3>Apartado N.° <span id="da-numero"></span></h3>
     <p style="font-size:12.5px;color:var(--ink-soft);margin-top:-6px;" id="da-cliente"></p>
     <div id="da-items" style="margin-bottom:10px;"></div>
+    <div id="da-descuento"></div>
     <div class="tot-line big"><span>Valor total</span><span class="num" id="da-total">$0</span></div>
     <hr class="stitch" style="margin:10px 0;">
     <label>Historial de abonos</label>
@@ -2291,6 +2315,23 @@
       <div>
         <h3 style="margin-bottom:10px;">Artículos del apartado</h3>
         <div id="ea-carrito-items"><div class="empty">Sin artículos.</div></div>
+        <div class="desc-box">
+          <h4>🏷️ Descuento</h4>
+          <div class="tot-line"><span>Subtotal</span><span class="num" id="ea-subtotal">$0</span></div>
+          <div class="row">
+            <div class="field"><label>Tipo</label><select id="ea-desc-tipo" onchange="renderCarritoEditarApartado()"><option value="pct">Porcentaje (%)</option><option value="valor">Valor fijo ($)</option></select></div>
+            <div class="field"><label>Descuento</label><input type="number" id="ea-desc-valor" min="0" value="0" oninput="renderCarritoEditarApartado()"></div>
+          </div>
+          <div class="desc-rapidos">
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('ea',0)">Sin descuento</button>
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('ea',5)">5%</button>
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('ea',10)">10%</button>
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('ea',15)">15%</button>
+            <button type="button" class="btn ghost sm" onclick="aplicarDescRapidoApartado('ea',20)">20%</button>
+          </div>
+          <div class="field"><input type="text" id="ea-desc-motivo" placeholder="Motivo (opcional): cliente frecuente, promoción, prenda con detalle…"></div>
+          <div class="tot-line desc-linea"><span>Descuento aplicado</span><span class="num" id="ea-desc-mostrar">$0</span></div>
+        </div>
         <div class="tot-line big"><span>Nuevo total</span><span class="num" id="ea-total">$0</span></div>
         <div class="tot-line"><span>Ya abonado</span><span class="num" id="ea-abonado">$0</span></div>
         <div class="tot-line"><span>Nuevo saldo pendiente</span><span class="num" id="ea-saldo">$0</span></div>
@@ -3171,8 +3212,38 @@ function renderCarritoApartado(){
   }
   renderTotalesApartado();
 }
+/* ---- Descuentos en apartados ---- */
+function calcularDescuentoApartado(subtotal, tipo, valor){
+  valor=Math.max(0, parseFloat(valor)||0);
+  let d = tipo==='valor' ? valor : subtotal*Math.min(100,valor)/100;
+  return Math.round(Math.min(subtotal, Math.max(0,d)));
+}
+function leerDescuentoApartado(pref, subtotal){
+  const tipo=document.getElementById(pref+'-desc-tipo').value;
+  const valor=Math.max(0, parseFloat(document.getElementById(pref+'-desc-valor').value)||0);
+  const motivo=(document.getElementById(pref+'-desc-motivo').value||'').trim();
+  const monto=calcularDescuentoApartado(subtotal, tipo, valor);
+  return {tipo, valor, motivo, monto};
+}
+function pintarDescuentoApartado(pref, subtotal, d){
+  document.getElementById(pref+'-subtotal').textContent=fmt(subtotal);
+  document.getElementById(pref+'-desc-mostrar').textContent = d.monto>0
+    ? '− '+fmt(d.monto)+(d.tipo==='pct'? ' ('+d.valor+'%)' : '') : '$0';
+}
+function aplicarDescRapidoApartado(pref, pct){
+  document.getElementById(pref+'-desc-tipo').value='pct';
+  document.getElementById(pref+'-desc-valor').value=pct;
+  if(pref==='apt') renderTotalesApartado(); else renderCarritoEditarApartado();
+}
+function textoDescuentoApartado(a){
+  if(!a.descuento) return '';
+  return (a.descuentoTipo==='pct'? a.descuentoValor+'%' : 'valor fijo')+(a.descuentoMotivo? ' · '+a.descuentoMotivo : '');
+}
 function renderTotalesApartado(){
-  const total=carritoApartado.reduce((s,it)=>s+it.precio*it.cantidad,0);
+  const subtotal=carritoApartado.reduce((s,it)=>s+it.precio*it.cantidad,0);
+  const d=leerDescuentoApartado('apt', subtotal);
+  const total=subtotal-d.monto;
+  pintarDescuentoApartado('apt', subtotal, d);
   const abono=Math.min(total, Math.max(0, parseFloat(document.getElementById('apt-abono-inicial').value)||0));
   document.getElementById('apt-total').textContent=fmt(total);
   document.getElementById('apt-saldo').textContent=fmt(total-abono);
@@ -3232,7 +3303,9 @@ function guardarApartado(){
   if(!cliente){ toast('Escribe el nombre del cliente'); return; }
   const cedula=document.getElementById('apt-cedula').value.trim();
   const telefono=document.getElementById('apt-telefono').value.trim();
-  const total=carritoApartado.reduce((s,it)=>s+it.precio*it.cantidad,0);
+  const subtotal=carritoApartado.reduce((s,it)=>s+it.precio*it.cantidad,0);
+  const desc=leerDescuentoApartado('apt', subtotal);
+  const total=subtotal-desc.monto;
   const abonoInicial=Math.min(total, Math.max(0, parseFloat(document.getElementById('apt-abono-inicial').value)||0));
   const metodoAbono=document.getElementById('apt-metodo-abono').value;
   const fechaLimite=document.getElementById('apt-fecha-limite').value;
@@ -3248,7 +3321,9 @@ function guardarApartado(){
   const apartado={
     id:uid(), numero, fecha:hoyISO(), creadoEn:new Date().toISOString(),
     cliente, cedula, telefono,
-    items:carritoApartado.map(it=>({...it})), total,
+    items:carritoApartado.map(it=>({...it})), subtotal,
+    descuento:desc.monto, descuentoTipo:desc.monto>0? desc.tipo : '', descuentoValor:desc.monto>0? desc.valor : 0, descuentoMotivo:desc.monto>0? desc.motivo : '',
+    total,
     abonos:[], totalAbonado:0, saldoPendiente:total,
     estado:'activo', fechaLimite, notas
   };
@@ -3276,6 +3351,9 @@ function guardarApartado(){
   ['apt-cliente','apt-cedula','apt-telefono','apt-notas','apt-fecha-limite'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('apt-cliente-estado').innerHTML='';
   document.getElementById('apt-abono-inicial').value=0;
+  document.getElementById('apt-desc-tipo').value='pct';
+  document.getElementById('apt-desc-valor').value=0;
+  document.getElementById('apt-desc-motivo').value='';
   renderCarritoApartado();
   renderCatalogoApartado();
   renderApartados();
@@ -3296,7 +3374,7 @@ function renderApartados(){
       return `<tr>
         <td>${a.numero}</td><td>${a.fecha}</td><td>${a.cliente}</td>
         <td style="font-size:12px;color:var(--ink-soft);">${resumen}</td>
-        <td class="right num">${fmt(a.total)}</td>
+        <td class="right num">${fmt(a.total)}${a.descuento>0? `<br><span class="badge gold" title="${textoDescuentoApartado(a)}">−${fmt(a.descuento)}</span>` : ''}</td>
         <td class="right num">${fmt(a.totalAbonado)}</td>
         <td class="right num" style="color:${a.saldoPendiente>0?'var(--danger)':'var(--success)'};">${fmt(a.saldoPendiente)}</td>
         <td>${a.fechaLimite||'—'}${vencido?' <span class="badge danger">vencido</span>':''}</td>
@@ -3350,6 +3428,10 @@ function verDetalleApartado(id){
   document.getElementById('da-cliente').textContent=a.cliente+(a.telefono? ' · '+a.telefono : '')+(a.cedula? ' · CC '+a.cedula : '');
   document.getElementById('da-items').innerHTML=a.items.map(it=>`
     <div class="tot-line"><span>${it.cantidad}x ${it.nombre} (${it.talla}/${it.color})</span><span class="num">${fmt(it.precio*it.cantidad)}</span></div>`).join('');
+  document.getElementById('da-descuento').innerHTML = a.descuento>0
+    ? `<div class="tot-line"><span>Subtotal</span><span class="num">${fmt(a.subtotal||(a.total+a.descuento))}</span></div>
+       <div class="tot-line desc-linea"><span>Descuento (${textoDescuentoApartado(a)})</span><span class="num">− ${fmt(a.descuento)}</span></div>`
+    : '';
   document.getElementById('da-total').textContent=fmt(a.total);
   document.getElementById('da-abonos').innerHTML = a.abonos.length
     ? a.abonos.map(ab=>`<div class="tot-line"><span>${ab.fecha} — ${ab.metodo}</span><span class="num">${fmt(ab.valor)}</span></div>`).join('')
@@ -3414,6 +3496,9 @@ function abrirModalEditarApartado(id){
   document.getElementById('ea-buscar-articulo').value='';
   document.getElementById('ea-fecha-limite').value=a.fechaLimite||'';
   document.getElementById('ea-notas').value=a.notas||'';
+  document.getElementById('ea-desc-tipo').value=a.descuentoTipo||'pct';
+  document.getElementById('ea-desc-valor').value=a.descuento>0? (a.descuentoValor||a.descuento) : 0;
+  document.getElementById('ea-desc-motivo').value=a.descuentoMotivo||'';
   renderCatalogoEditarApartado();
   renderCarritoEditarApartado();
   abrirModal('modal-editar-apartado');
@@ -3479,7 +3564,10 @@ function renderCarritoEditarApartado(){
   }
   const a=DB.apartados.find(x=>x.id===apartadoEditandoId);
   const totalAbonado=a? a.totalAbonado : 0;
-  const nuevoTotal=carritoEditarApartado.reduce((s,it)=>s+it.precio*it.cantidad,0);
+  const subtotalEd=carritoEditarApartado.reduce((s,it)=>s+it.precio*it.cantidad,0);
+  const dEd=leerDescuentoApartado('ea', subtotalEd);
+  pintarDescuentoApartado('ea', subtotalEd, dEd);
+  const nuevoTotal=subtotalEd-dEd.monto;
   document.getElementById('ea-total').textContent=fmt(nuevoTotal);
   document.getElementById('ea-abonado').textContent=fmt(totalAbonado);
   const saldo=nuevoTotal-totalAbonado;
@@ -3491,11 +3579,13 @@ function guardarEdicionApartado(){
  try{
   const a=DB.apartados.find(x=>x.id===apartadoEditandoId); if(!a) return;
   if(!carritoEditarApartado.length){ toast('El apartado debe tener al menos un artículo'); return; }
-  const nuevoTotal=carritoEditarApartado.reduce((s,it)=>s+it.precio*it.cantidad,0);
+  const nuevoSubtotal=carritoEditarApartado.reduce((s,it)=>s+it.precio*it.cantidad,0);
+  const descEd=leerDescuentoApartado('ea', nuevoSubtotal);
+  const nuevoTotal=nuevoSubtotal-descEd.monto;
 
   if(nuevoTotal<a.totalAbonado){
     const diferencia=a.totalAbonado-nuevoTotal;
-    const continuar=confirm('Al quitar estas prendas, el cliente queda a favor por '+fmt(diferencia)+' (ya abonado de más). ¿Registrar el reembolso en efectivo ahora y guardar los cambios?');
+    const continuar=confirm('Con estos cambios, el cliente queda a favor por '+fmt(diferencia)+' (ya abonado de más). ¿Registrar el reembolso en efectivo ahora y guardar los cambios?');
     if(!continuar) return;
     registrarMovimientoCaja(-diferencia, 'Efectivo', 'Reembolso edición apartado N.° '+a.numero+' — '+a.cliente, 'esAjusteDevolucion');
     a.abonos.push({fecha:hoyISO(), valor:-diferencia, metodo:'Reembolso (edición)', creadoEn:new Date().toISOString()});
@@ -3522,6 +3612,11 @@ function guardarEdicionApartado(){
   });
 
   a.items=carritoEditarApartado.map(it=>({...it}));
+  a.subtotal=nuevoSubtotal;
+  a.descuento=descEd.monto;
+  a.descuentoTipo=descEd.monto>0? descEd.tipo : '';
+  a.descuentoValor=descEd.monto>0? descEd.valor : 0;
+  a.descuentoMotivo=descEd.monto>0? descEd.motivo : '';
   a.total=nuevoTotal;
   a.saldoPendiente=Math.max(0, nuevoTotal-a.totalAbonado);
   a.fechaLimite=document.getElementById('ea-fecha-limite').value;
