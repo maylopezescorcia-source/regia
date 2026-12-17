@@ -705,7 +705,7 @@
         <div class="tot-line"><span>Queda en caja como base para mañana</span><span class="num" id="cc-queda">$0</span></div>
         <p style="font-size:11.5px;color:var(--ink-soft);margin:2px 0 0;">Lo entregado pasa a <strong>Efectivo guardado</strong> en Tesorería. Si después se consigna, regístralo allá.</p>
         <div class="field" style="margin-top:10px;"><label>Notas del cierre</label><input type="text" id="cc-notas" placeholder="Observaciones (opcional)"></div>
-        <button class="btn gold" style="width:100%;margin-top:10px;" onclick="guardarCierreCaja()">Cerrar caja del día</button>
+        <button class="btn gold" id="cc-btn-guardar" style="width:100%;margin-top:10px;" onclick="guardarCierreCaja()">Cerrar caja del día</button>
       </div>
       <div class="card">
         <h3 style="margin-bottom:8px;">Historial de cierres</h3>
@@ -2782,11 +2782,11 @@ function diasEntreFechas(desdeISO, hastaISO){
   return Math.round((b-a)/86400000);
 }
 function fmt(n){ return '$'+Math.round(n).toLocaleString('es-CO'); }
-function toast(msg){
+function toast(msg,ms){
   const t=document.getElementById('toast');
   t.textContent=msg; t.classList.add('show');
   clearTimeout(window._toastTimer);
-  window._toastTimer=setTimeout(()=>t.classList.remove('show'),2200);
+  window._toastTimer=setTimeout(()=>t.classList.remove('show'),ms||2200);
 }
 
 /* ---------------- Sesión y permisos ---------------- */
@@ -2823,7 +2823,7 @@ function goTo(view){
   if(view==='dashboard') renderDashboard();
   if(view==='facturar') { renderCatalogo(); renderCarrito(); renderSelectVendedor(); actualizarBloqueoFacturacion(); }
   if(view==='ventas') renderVentas();
-  if(view==='cierre') renderCierre();
+  if(view==='cierre'){ cierreEditando=null; renderCierre(); }
   if(view==='devoluciones') renderDevoluciones();
   if(view==='apartados') renderApartados();
   if(view==='creditos') renderCreditos();
@@ -2853,6 +2853,21 @@ function cerrarModal(id){ document.getElementById(id).classList.remove('active')
 
 /* ================= CIERRE DE CAJA ================= */
 let fechaCierreActual=hoyISO();
+let cierreEditando=null; // fecha de un cierre anterior que se está corrigiendo desde el historial
+function editarCierre(id){
+  if(currentRole!=='gerencia'){ toast('Solo gerencia puede editar cierres anteriores'); return; }
+  const c=DB.cierres.find(x=>x.id===id); if(!c) return;
+  cierreEditando=c.fecha;
+  renderCierre();
+  const v=document.getElementById('view-cierre'); if(v && v.scrollIntoView) v.scrollIntoView({behavior:'smooth', block:'start'});
+  window.scrollTo({top:0, behavior:'smooth'});
+  toast('Editando el cierre del '+c.fecha);
+}
+function cancelarEdicionCierre(){ cierreEditando=null; renderCierre(); }
+function baseQueQuedo(c){ return (Number(c.efectivoContado)||0)-(Number(c.valorEntregado)||0); }
+function cierreAnteriorA(fecha){ return [...DB.cierres].filter(c=>c.fecha<fecha).sort((a,b)=>b.fecha.localeCompare(a.fecha))[0]||null; }
+function cierreSiguienteA(fecha){ return [...DB.cierres].filter(c=>c.fecha>fecha).sort((a,b)=>a.fecha.localeCompare(b.fecha))[0]||null; }
+function baseDescuadrada(c){ const ant=cierreAnteriorA(c.fecha); return ant && Math.abs((Number(c.baseCaja)||0)-baseQueQuedo(ant))>0.5 ? ant : null; }
 function diaCierrePendiente(){
   // busca el día más antiguo (antes de hoy) que tuvo ventas pero no tiene cierre registrado
   const hoy=hoyISO();
@@ -2903,8 +2918,10 @@ function renderProductosVendidosDia(fecha, contenedorId){
 }
 function renderCierre(){
   const pendiente=diaCierrePendiente();
-  fechaCierreActual=pendiente||hoyISO();
+  if(cierreEditando && !DB.cierres.some(c=>c.fecha===cierreEditando)) cierreEditando=null;
+  fechaCierreActual=cierreEditando||pendiente||hoyISO();
   document.getElementById('cc-fecha').textContent=fechaCierreActual;
+  { const b=document.getElementById('cc-btn-guardar'); if(b) b.textContent=cierreEditando?'Guardar cambios del cierre del '+cierreEditando:'Cerrar caja del día'; }
   const r=calcularCierreCaja(fechaCierreActual);
   document.getElementById('cc-efectivo').textContent=fmt(r.efectivoTotalReal||0);
   document.getElementById('cc-efectivo-nota').textContent = r.efectivoDeMixtos>0 ? 'incluye '+fmt(r.efectivoDeMixtos)+' de pagos mixtos' : '';
@@ -2925,7 +2942,7 @@ function renderCierre(){
 
   const cierres=[...DB.cierres].sort((a,b)=>b.fecha.localeCompare(a.fecha));
   const cierreDelDia=cierres.find(c=>c.fecha===fechaCierreActual);
-  const anterior=cierres.find(c=>c.fecha!==fechaCierreActual);
+  const anterior=cierres.find(c=>c.fecha<fechaCierreActual);
   const estado=document.getElementById('cc-estado');
   if(cierreDelDia){
     document.getElementById('cc-base').value=cierreDelDia.baseCaja;
@@ -2934,7 +2951,15 @@ function renderCierre(){
     document.getElementById('cc-notas').value=cierreDelDia.notas||'';
     document.getElementById('cc-entregado').value=cierreDelDia.valorEntregado||'';
     document.getElementById('cc-entregado-a').value=cierreDelDia.entregadoA||'';
-    estado.innerHTML='<span class="badge success">Esta caja ya fue cerrada — puedes actualizarla si es necesario.</span>';
+    if(cierreEditando){
+      const ant=baseDescuadrada(cierreDelDia);
+      estado.innerHTML=`<div class="card" style="background:var(--gold-soft);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+        <div>✏️ Estás editando el cierre del <strong>${cierreEditando}</strong>. Las ventas se toman de las facturas de ese día; corrige la base, las salidas, el conteo o lo entregado y guarda.
+        ${ant?`<br><span style="color:var(--danger);">⚠ La base de este día (${fmt(cierreDelDia.baseCaja)}) no coincide con lo que quedó en caja el ${ant.fecha} (${fmt(baseQueQuedo(ant))}).</span>`:''}</div>
+        <button class="btn ghost sm" onclick="cancelarEdicionCierre()">Volver al cierre de hoy</button></div>`;
+    } else {
+      estado.innerHTML='<span class="badge success">Esta caja ya fue cerrada — puedes actualizarla si es necesario.</span>';
+    }
   } else {
     document.getElementById('cc-base').value=anterior? (anterior.efectivoContado-(anterior.valorEntregado||0)) : 0;
     document.getElementById('cc-entregado').value='';
@@ -3063,10 +3088,24 @@ function guardarCierreCaja(){
   if(registro.valorEntregado>0 && !registro.entregadoA){ toast('Escribe a quién se le entregó el efectivo'); return; }
   if(registro.entregadoA){ DB.config.responsables=[registro.entregadoA, ...(DB.config.responsables||[]).filter(n=>n!==registro.entregadoA)].slice(0,10); }
   const idxExistente=DB.cierres.findIndex(c=>c.fecha===fecha);
-  if(idxExistente!==-1) DB.cierres[idxExistente]=registro; else DB.cierres.push(registro);
+  if(idxExistente!==-1){
+    const previo=DB.cierres[idxExistente];
+    registro.id=previo.id;
+    registro.cerradoEn=previo.cerradoEn||registro.cerradoEn;
+    registro.cerradoPor=previo.cerradoPor||registro.cerradoPor;
+    registro.editadoEn=new Date().toISOString(); registro.editadoPor=currentRole;
+    DB.cierres[idxExistente]=registro;
+  } else DB.cierres.push(registro);
   guardarDB();
+  const eraEdicion=!!cierreEditando;
+  cierreEditando=null;
   renderCierre();
-  toast('Cierre de caja del '+fecha+' guardado');
+  const sig=cierreSiguienteA(fecha);
+  if(sig && Math.abs((Number(sig.baseCaja)||0)-baseQueQuedo(registro))>0.5){
+    toast('Cierre del '+fecha+' guardado. Ojo: la base del '+sig.fecha+' ('+fmt(sig.baseCaja)+') ya no cuadra con lo que quedó en caja ('+fmt(baseQueQuedo(registro))+'). Edita ese cierre para ajustarla.', 7000);
+  } else {
+    toast(eraEdicion? 'Cambios del cierre del '+fecha+' guardados' : 'Cierre de caja del '+fecha+' guardado');
+  }
 }
 function renderHistorialCierres(){
   const desde=document.getElementById('cc-hist-desde')?.value;
@@ -3080,8 +3119,8 @@ function renderHistorialCierres(){
   tbody.innerHTML=lista.map(c=>`
     <tr><td>${c.fecha}</td><td class="right num">${fmt(c.totalVentas)}</td><td class="right num">${fmt(c.efectivoEsperado)}</td>
     <td class="right num">${fmt(c.efectivoContado)}</td>
-    <td class="right num" style="color:${c.diferencia===0?'inherit':(c.diferencia>0?'var(--success)':'var(--danger)')};">${fmt(c.diferencia)}</td>
-    <td class="right"><button class="btn ghost sm" onclick="verDetalleCierre('${c.id}')">Ver detalle</button></td></tr>`).join('');
+    <td class="right num" style="color:${c.diferencia===0?'inherit':(c.diferencia>0?'var(--success)':'var(--danger)')};">${fmt(c.diferencia)}${baseDescuadrada(c)?' <span class="badge danger" title="La base de este día no coincide con lo que quedó en caja el día anterior">base</span>':''}</td>
+    <td class="right" style="white-space:nowrap;"><button class="btn ghost sm" onclick="verDetalleCierre('${c.id}')">Ver detalle</button>${currentRole==='gerencia'?` <button class="btn ghost sm" onclick="editarCierre('${c.id}')">Editar</button>`:''}</td></tr>`).join('');
 }
 let cierreDetalleActual=null;
 function verDetalleCierre(id){
@@ -3105,7 +3144,8 @@ function verDetalleCierre(id){
   diffEl.textContent=fmt(c.diferencia||0);
   diffEl.style.color = c.diferencia===0 ? 'var(--ink)' : (c.diferencia>0 ? 'var(--success)' : 'var(--danger)');
   document.getElementById('dc-notas-cont').innerHTML = c.notas ? ('<strong>Notas:</strong> '+c.notas) : '';
-  document.getElementById('dc-meta').textContent = c.cerradoEn ? ('Cerrado el '+new Date(c.cerradoEn).toLocaleString('es-CO')+(c.cerradoPor? ' — por '+c.cerradoPor : '')) : '';
+  document.getElementById('dc-meta').textContent = (c.cerradoEn ? ('Cerrado el '+new Date(c.cerradoEn).toLocaleString('es-CO')+(c.cerradoPor? ' — por '+c.cerradoPor : '')) : '')
+    + (c.editadoEn ? (' · Editado el '+new Date(c.editadoEn).toLocaleString('es-CO')+(c.editadoPor? ' — por '+c.editadoPor : '')) : '');
   renderProductosVendidosDia(c.fecha, 'dc-productos-vendidos');
   abrirModal('modal-detalle-cierre');
 }
